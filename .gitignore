@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+work/
+smoke/
+cache/
+*.pt
+*.npz
+*_log.txt
+report/results/
+*.aux
+*.log
+*.out
+.DS_Store
