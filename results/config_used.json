@@ -1,0 +1,28 @@
+{
+  "data_root": "",
+  "work_dir": "./work",
+  "seed": 42,
+  "split_fractions": [
+    258,
+    55,
+    56
+  ],
+  "crop": 192,
+  "size": 128,
+  "keep_empty_frac": 0.25,
+  "epochs": 30,
+  "batch_size": 32,
+  "lr": 0.001,
+  "weight_decay": 0.0001,
+  "base_channels": 32,
+  "num_workers": 2,
+  "max_cases": 0,
+  "rest_minutes": 10,
+  "variants": [
+    "unet",
+    "attresunet",
+    "no_imca",
+    "no_se",
+    "no_residual"
+  ]
+}

@@ -1,0 +1,21 @@
+\begin{table*}[t]
+\centering
+\caption{Test-set results (56 patients, per-patient 3D metrics, mean $\pm$ std). Best value per column in bold. Run time: classical methods on CPU, networks on GPU.}
+\label{tab:main}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+& \multicolumn{3}{c}{Dice $\uparrow$} & \multicolumn{3}{c}{HD95 (mm) $\downarrow$} & Time \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & WT & TC & ET & WT & TC & ET & (ms/slice) \\
+\midrule
+Multi-Otsu + morph. & 0.572 $\pm$ 0.34 & 0.348 $\pm$ 0.26 & 0.399 $\pm$ 0.32 & 36.3 & 41.1 & 62.4 & 7.3 \\
+$k$-means + morph. & 0.493 $\pm$ 0.36 & 0.294 $\pm$ 0.27 & 0.315 $\pm$ 0.34 & 42.5 & 44.8 & 66.0 & 8.1 \\
+Chan--Vese (ACWE) & 0.517 $\pm$ 0.35 & 0.336 $\pm$ 0.28 & 0.378 $\pm$ 0.34 & 44.6 & 47.2 & 67.9 & 27.3 \\
+\midrule
+U-Net & 0.877 $\pm$ 0.11 & 0.804 $\pm$ 0.18 & 0.741 $\pm$ 0.25 & 11.4 & 10.7 & 13.6 & 2.5 \\
+Att-ResU-Net [1] & \textbf{0.887 $\pm$ 0.08} & \textbf{0.812 $\pm$ 0.18} & \textbf{0.766 $\pm$ 0.21} & \textbf{11.1} & \textbf{7.5} & \textbf{4.6} & 3.4 \\
+\bottomrule
+\end{tabular}
+\end{table*}

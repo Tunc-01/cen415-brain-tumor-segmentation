@@ -1,0 +1,18 @@
+\begin{table}[t]
+\centering
+\caption{The same predictions scored under different protocols (whole tumour).}
+\label{tab:protocol}
+\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Protocol & U-Net & Att-ResU-Net \\
+\midrule
+Per-patient 3D Dice (ours) & 0.877 & 0.887 \\
+Dice pooled over all test voxels & 0.902 & 0.905 \\
+Mean 2D Dice, tumour slices only & 0.746 & 0.776 \\
+Voxel accuracy & 0.9980 & 0.9980 \\
+\midrule
+Reported in [1] & \multicolumn{2}{c}{0.9978} \\
+\bottomrule
+\end{tabular}
+\end{table}

@@ -1,0 +1,349 @@
+% ---------------------------------------------------------------- results plumbing
+% All numbers come from results/tex/*.tex, produced by src/report_assets.py.
+% Until results/ exists, placeholders are shown instead.
+\newcommand{\resfile}[1]{results/tex/#1}
+\IfFileExists{results/tex/results_macros.tex}{\input{results/tex/results_macros.tex}\newcommand{\haveresults}{1}}{}
+\newcommand{\R}[1]{\ifdefined\haveresults\csname #1\endcsname\else\textbf{[#1]}\fi}
+\newcommand{\pendingbox}[1]{\noindent\fbox{\parbox{0.95\columnwidth}{\centering\small RESULTS PENDING: #1}}}
+\newcommand{\inputresult}[2]{\IfFileExists{\resfile{#1}}{\input{\resfile{#1}}}{\pendingbox{#2}}}
+\newcommand{\figresult}[3]{\IfFileExists{results/#1}{\includegraphics[width=#2]{results/#1}}{\pendingbox{#3}}}
+\newcommand{\checknote}[1]{{\color{red}[CHECK: #1]}}
+
+\begin{abstract}
+Accurate delineation of gliomas on multi-modal MRI supports surgical and radiotherapy planning, but
+manual contouring is slow and observer-dependent. This project re-implements the attention-based
+residual U-Net (Att-ResU-Net) of Naqvi and Seeja~\cite{naqvi2025}, which adds pre-activation
+residual blocks, a multi-scale context attention module and squeeze-and-excitation blocks to U-Net,
+and compares it with a plain U-Net, three ablated variants and three classical image processing
+pipelines (multi-Otsu thresholding, $k$-means clustering and Chan--Vese active contours, each with
+morphological post-processing). All methods are evaluated on the same \R{resNTest} held-out
+BraTS~2020 patients with per-patient 3D Dice, IoU, HD95, sensitivity, specificity and run time.
+Att-ResU-Net reaches a whole-tumour Dice of \R{resDiceAttresunetWT} (tumour core
+\R{resDiceAttresunetTC}, enhancing tumour \R{resDiceAttresunetET}), against
+\R{resDiceUnetWT} for U-Net and \R{resDiceBestClassicalWT} for the best classical method.
+The gain over U-Net is consistent but not statistically significant, and is largest on small
+tumours; the networks beat the classical pipelines by more than 0.3 Dice ($p<10^{-9}$). We also
+show how strongly the evaluation protocol changes the reported numbers, which matters when
+comparing with~\cite{naqvi2025}.
+\end{abstract}
+
+\section{Introduction}
+Gliomas are the most common primary brain tumours. Their sub-regions --- peritumoural edema (ED),
+necrotic/non-enhancing core (NCR) and enhancing tumour (ET) --- appear with different contrasts on
+the four routine MRI sequences: T1, contrast-enhanced T1 (T1ce), T2 and T2-FLAIR. Clinical
+decisions rely on three nested regions built from them: whole tumour (WT = NCR $\cup$ ED $\cup$
+ET), tumour core (TC = NCR $\cup$ ET) and ET~\cite{menze2015}. Manual delineation of these regions
+on 155 slices per patient takes a radiologist a long time and varies between raters, which makes
+automatic segmentation a long-standing image processing problem.
+
+Classical techniques taught in this course --- histogram thresholding, clustering, mathematical
+morphology and active contours --- need no training data and are fast, but they rely on hand-set
+intensity assumptions. Convolutional encoder--decoder networks such as U-Net~\cite{ronneberger2015}
+learn these cues from annotated data and dominate the BraTS benchmark~\cite{bakas2018}.
+
+\textbf{Objective.} The project has three goals: (i)~re-implement the Att-ResU-Net
+of~\cite{naqvi2025} from its description and reproduce its main experiment on BraTS~2020;
+(ii)~measure how much it gains over a plain U-Net and over classical pipelines under one common
+protocol; and (iii)~find out which of its components matter, through an ablation study and a
+failure analysis by tumour size.
+
+\section{Related Work}
+\textbf{Reference article.} Naqvi and Seeja~\cite{naqvi2025} start from U-Net and add three
+components: full pre-activation residual blocks~\cite{he2016} throughout the network to ease
+gradient flow; an improved multi-scale context attention (IMCA) module in the encoder that
+gathers context at several receptive fields and re-weights it with a bottleneck attention module
+(BAM)~\cite{park2018}; and squeeze-and-excitation (SE) blocks~\cite{hu2018} in the decoder to
+re-weight channels. Trained on multi-modal 2D slices of BraTS~2020 and BraTS~2018, the model
+is reported to reach Dice scores of 0.9978 (WT), 0.9378 (TC) and 0.9478 (ET) on
+BraTS~2020~\cite{naqvi2025}.
+
+\textbf{Foundations.} U-Net~\cite{ronneberger2015} joins a contracting and an expanding path with
+skip connections. Pre-activation residual units~\cite{he2016} place batch normalisation and ReLU
+before each convolution so that the identity path stays clean. SE blocks~\cite{hu2018} learn
+per-channel weights from globally pooled features; BAM~\cite{park2018} adds a spatial branch with
+dilated convolutions. Parallel dilated convolutions for multi-scale context were popularised by
+DeepLab~\cite{chen2018}. nnU-Net~\cite{isensee2021} showed that a carefully configured plain U-Net
+remains a very strong baseline, which motivates our ablation against it.
+
+\textbf{Classical segmentation.} Otsu's method~\cite{otsu1979} and its multi-level
+extension~\cite{liao2001} choose thresholds that maximise between-class variance. $k$-means
+clustering~\cite{lloyd1982} groups voxels by intensity vectors. The Chan--Vese
+model~\cite{chan2001} evolves a contour to minimise a region-based energy and does not need image
+edges; its morphological approximation (ACWE)~\cite{marquez2014} is much faster.
+
+\section{Methodology}
+\subsection{Problem formulation}
+Each patient is a volume $I\in\mathbb{R}^{4\times D\times H\times W}$ (four co-registered
+modalities, $D{=}155$, $H{=}W{=}240$). The task is to assign every voxel $x$ a label
+$y(x)\in\{0,1,2,3\}$ (background, NCR, ED, ET). Networks work on axial slices
+$I_z\in\mathbb{R}^{4\times128\times128}$ and output class probabilities $p_c(x)$; predictions
+are stacked back into a 3D label volume at full resolution for evaluation.
+
+\subsection{Classical pipelines}
+All three pipelines first estimate WT, then share one rule for TC and ET, so they differ only in
+the WT step.
+
+\textbf{Multi-Otsu.} On the FLAIR intensities $f$ of brain voxels, the two thresholds
+$t_1<t_2$ maximise the between-class variance
+\begin{equation}
+\sigma_B^2(t_1,t_2)=\textstyle\sum_{k=1}^{3}\omega_k(\mu_k-\mu_T)^2,
+\end{equation}
+where $\omega_k$ and $\mu_k$ are the probability and mean of class $k$ and $\mu_T$ the global
+mean~\cite{otsu1979,liao2001}. WT is the brightest class, $f>t_2$.
+
+\textbf{$k$-means.} The four-channel intensity vectors $\mathbf{v}(x)$ of brain voxels are grouped
+into $K{=}4$ clusters minimising $\sum_k\sum_{x\in C_k}\|\mathbf{v}(x)-\boldsymbol{\mu}_k\|^2$
+\cite{lloyd1982}; the cluster with the highest FLAIR centroid is taken as WT.
+
+\textbf{Chan--Vese.} On each FLAIR slice, a level set $\phi$ initialised with the multi-Otsu mask
+evolves to minimise
+\begin{equation}
+E=\mu\,\mathrm{Len}(C)+\lambda_1\!\int_{\phi>0}\!(f-c_1)^2dx+\lambda_2\!\int_{\phi<0}\!(f-c_2)^2dx,
+\end{equation}
+with $c_1,c_2$ the mean intensities inside and outside the contour~\cite{chan2001}. We use the
+morphological ACWE solver~\cite{marquez2014} ($\lambda_1{=}\lambda_2{=}1$, 25 iterations,
+one smoothing step) and keep the brighter phase.
+
+\textbf{Morphology and sub-regions.} Every WT mask is cleaned by a 3D opening (two iterations,
+6-connected element), reduced to its largest connected component and hole-filled per slice. Inside
+WT, ET is the set of T1ce voxels above the Otsu threshold of T1ce within WT (components smaller
+than 50 voxels removed); TC is ET plus the regions it encloses on each slice (hole filling), which
+captures the dark necrotic centre surrounded by an enhancing rim.
+
+\subsection{Network}
+One configurable network (\texttt{SegNet}) yields every model in the study. The encoder has five
+levels with $32,64,128,256,512$ channels and $2{\times}2$ max-pooling; the decoder uses
+$2{\times}2$ transposed convolutions and skip concatenation.
+
+\textbf{Pre-activation residual block.} With $\mathcal{F}$ two
+BN--ReLU--Conv$3{\times}3$ stages and $W_s$ an identity or $1{\times}1$ projection,
+\begin{equation}
+\mathbf{y}=W_s\mathbf{x}+\mathcal{F}(\mathbf{x}).
+\end{equation}
+The plain U-Net uses two Conv--BN--ReLU stages instead.
+
+\textbf{SE block} (each decoder level). With global average pooling $g(\cdot)$ and reduction
+ratio 8, $\mathbf{y}=\mathbf{x}\odot\sigma\big(W_2\,\delta(W_1 g(\mathbf{x}))\big)$.
+
+\textbf{IMCA module} (on the deepest encoder features $\mathbf{x}$). Four branches --- a
+$1{\times}1$ convolution and $3{\times}3$ convolutions with dilation 1, 2 and 4 --- and an
+image-pooling branch are concatenated and fused by a $1{\times}1$ convolution into $\mathbf{u}$.
+BAM~\cite{park2018} then re-weights $\mathbf{u}$ with a channel map $M_c$ and a spatial map $M_s$:
+\begin{equation}
+\mathbf{y}=\mathbf{x}+\mathbf{u}\odot\big(1+\sigma(M_c(\mathbf{u})+M_s(\mathbf{u}))\big).
+\end{equation}
+
+\textbf{Assumptions.} The sources available to us describe the components of~\cite{naqvi2025}
+but not every detail. Our own choices are: IMCA placed at the bottleneck, dilation rates
+$\{1,2,4\}$, base width 32, $128{\times}128$ input, and the loss and optimiser below.
+
+\textbf{Loss.} With one-hot targets $g_c$ and softmax outputs $p_c$, we minimise cross-entropy
+plus soft Dice over the three tumour classes:
+\begin{equation}
+\mathcal{L}=-\frac{1}{N}\sum_{x}\sum_{c}g_c\log p_c+1-\frac{1}{3}\sum_{c=1}^{3}
+\frac{2\sum_x p_c g_c+\epsilon}{\sum_x p_c+\sum_x g_c+\epsilon}.
+\end{equation}
+
+\textbf{Ablations.} Removing one component at a time gives three variants: without IMCA, without
+SE, and without residual blocks (plain double convolutions). With all three removed the network
+is the plain U-Net baseline.
+
+\section{Experimental Setup}
+\textbf{Dataset.} BraTS~2020 training data~\cite{menze2015,bakas2017,bakas2018}: 369 glioma
+patients with T1, T1ce, T2 and FLAIR volumes of $240{\times}240{\times}155$ voxels at 1\,mm$^3$,
+skull-stripped and co-registered by the organisers, and expert labels. The challenge validation and
+test labels are not public, so all evaluation uses a held-out part of the training data.
+
+\textbf{Split.} Patients are split at random (seed 42) into \R{resNTrain} training,
+\R{resNVal} validation and \R{resNTest} test patients, so no slice of a test patient is ever
+seen in training.
+
+\textbf{Preprocessing.} Each modality is clipped to the $[0.5,99.5]$ percentile of brain
+intensities and z-scored over brain voxels. For the networks, slices containing brain are
+centre-cropped to $192{\times}192$ and resized to $128{\times}128$. Training uses all slices that
+contain tumour plus a random 25\% of tumour-free brain slices; augmentation is a random left--right
+flip and $\pm10\%$ per-channel intensity scaling.
+
+\textbf{Training.} AdamW~\cite{loshchilov2019} (learning rate $10^{-3}$, weight decay $10^{-4}$), cosine decay, batch
+size 32, 30 epochs, full (32-bit) precision, on the integrated GPU of an Apple M2~Pro laptop through
+PyTorch's Metal (MPS) backend. The checkpoint with the best validation Dice is kept. All five
+networks share the same seed, data and schedule; the complete study (preprocessing, five networks,
+evaluation) took 7.8\,h.
+
+\textbf{Inference.} Network outputs are up-sampled to $192{\times}192$ bilinearly, arg-maxed and
+pasted back into the $240{\times}240$ slice; slices are stacked into a 3D volume.
+
+\textbf{Metrics.} For each patient and region (WT, TC, ET) on the full 3D volume:
+Dice $=\frac{2TP}{2TP+FP+FN}$~\cite{dice1945}, IoU $=\frac{TP}{TP+FP+FN}$, sensitivity
+$\frac{TP}{TP+FN}$, specificity $\frac{TN}{TN+FP}$, and the 95th percentile of the symmetric
+surface distances (HD95, mm). When a region is absent in both prediction and ground truth, Dice
+is 1 and HD95 is 0; when it is absent in only one, Dice is 0 and HD95 is 373.13\,mm, as in the
+BraTS evaluation. Run time is measured per brain slice on the same laptop (classical methods on its
+CPU, networks on its GPU) and includes up-sampling and post-processing.
+Methods are compared with a paired Wilcoxon signed-rank test~\cite{wilcoxon1945} on per-patient
+Dice, with Bonferroni correction.
+
+\section{Results and Comparative Analysis}
+\inputresult{table_main.tex}{main results table}
+
+\textbf{Overall comparison.} Table~\ref{tab:main} reports all methods on the \R{resNTest} test
+patients. Att-ResU-Net reaches Dice \R{resDiceAttresunetWT}\,/\,\R{resDiceAttresunetTC}\,/\,%
+\R{resDiceAttresunetET} (WT/TC/ET), U-Net \R{resDiceUnetWT}\,/\,\R{resDiceUnetTC}\,/\,%
+\R{resDiceUnetET}, and the best classical pipeline (\R{resBestClassicalName})
+\R{resDiceBestClassicalWT}\,/\,\R{resDiceBestClassicalTC}\,/\,\R{resDiceBestClassicalET}.
+The average gain of Att-ResU-Net over U-Net across the three regions is \R{resGainOverUnet}.
+Att-ResU-Net gives the highest mean Dice of the two main networks in every region and the lowest
+HD95 for TC and ET (7.5\,mm and 4.6\,mm against 10.7\,mm and 13.6\,mm for U-Net). Both networks
+outperform every classical pipeline by a wide margin: about 0.31 Dice for WT and 0.37--0.46 for TC
+and ET. Contrary to our hypothesis, the gap to the classical methods is largest for TC rather than
+ET, because the shared T1ce rule finds part of the enhancing rim but rarely the necrotic core
+inside it. The classical pipelines are also slower per slice on the CPU than the networks on the
+laptop GPU, mainly because of the 3D morphology and, for Chan--Vese, the iterative contour
+evolution.
+
+\begin{figure*}[t]
+\centering
+\figresult{fig_qualitative.png}{\textwidth}{qualitative comparison figure}
+\caption{Test patients with the worst, median and best whole-tumour Dice of Att-ResU-Net, on the
+axial slice with the largest tumour. Red: necrotic core, blue: edema, yellow: enhancing tumour.
+Numbers give the per-patient 3D WT Dice of each method.}
+\label{fig:qual}
+\end{figure*}
+
+\textbf{Qualitative comparison.} Fig.~\ref{fig:qual} shows typical behaviour on the worst, median
+and best cases. In the worst case (patient 297) the classical pipelines label large parts of the
+FLAIR-hyperintense white matter as tumour, so their WT Dice falls to 0.11--0.21, while both networks
+find the lesion but under-estimate the edema (0.47 and 0.56). In the median case $k$-means chooses
+the wrong cluster and misses the tumour completely (WT 0.00), which shows how fragile a fixed
+intensity rule is. When the tumour is large and very bright on FLAIR (best case, patient 098), the
+classical methods reach WT Dice of 0.93--0.96, but they cannot separate the sub-regions; U-Net
+over-estimates the necrotic core, while Att-ResU-Net stays closer to the small core of the ground
+truth.
+
+\begin{figure*}[t]
+\centering
+\figresult{fig_boxplot.png}{0.85\textwidth}{per-patient Dice box plot}
+\caption{Distribution of per-patient Dice on the test set (one point per outlying patient).}
+\label{fig:box}
+\end{figure*}
+
+\textbf{Spread across patients.} Fig.~\ref{fig:box} shows that the classical methods vary
+enormously between patients (WT Dice from 0 to above 0.9), while the networks are consistent, with
+a few outliers. Table~\ref{tab:secondary} adds IoU, sensitivity and specificity: the classical
+pipelines reach a reasonable WT sensitivity (up to 0.85 for Chan--Vese) but a clearly lower
+specificity, i.e.\ they over-segment. Table~\ref{tab:wilcoxon} confirms that Att-ResU-Net is
+significantly better than every classical method in all regions ($p<10^{-9}$), but the
+differences between Att-ResU-Net and U-Net, and between Att-ResU-Net and its ablated variants, are
+not statistically significant on 56 test patients ($p\geq0.09$).
+\inputresult{table_secondary.tex}{IoU / sensitivity / specificity table}
+\inputresult{table_wilcoxon.tex}{Wilcoxon test table}
+
+\textbf{Ablation.} Table~\ref{tab:ablation} removes one component of~\cite{naqvi2025} at a time.
+Removing SE costs the most (mean $-0.010$), almost entirely through ET (0.730 vs.\ 0.766) and ET
+HD95 (18.9\,mm vs.\ 4.6\,mm); removing IMCA costs mainly TC ($-0.014$) with 22\% fewer parameters.
+Replacing the residual blocks by plain convolutions does not hurt Dice (it is even 0.006 higher on
+average), but it raises the HD95 of every region, i.e.\ it produces more distant false positives.
+None of these differences is significant (Table~\ref{tab:wilcoxon}), so on this split the three
+components act mainly on robustness (outliers and HD95) rather than on the average overlap.
+\inputresult{table_ablation.tex}{ablation table}
+
+\begin{figure}[t]
+\centering
+\figresult{fig_curves.png}{\columnwidth}{training curves}
+\caption{Training loss and mean validation Dice per epoch.}
+\label{fig:curves}
+\end{figure}
+
+\textbf{Training behaviour.} Fig.~\ref{fig:curves} shows the learning curves; one epoch took
+about \R{resEpochTimeAttresunet}\,s for Att-ResU-Net (\R{resParamsAttresunet}\,M parameters) and
+\R{resEpochTimeUnet}\,s for U-Net (\R{resParamsUnet}\,M). Att-ResU-Net reaches a clearly lower
+training loss (0.10 vs.\ 0.13) but the same validation Dice, which suggests that the extra capacity
+mostly fits the training slices more closely rather than generalising better.
+
+\textbf{Tumour size.} Table~\ref{tab:size} groups the test patients by ground-truth WT volume.
+Small tumours are the main failure mode of the classical pipelines (WT Dice 0.38 for the smallest
+third against 0.84 for the largest), because a small lesion barely shifts the intensity histogram.
+For the networks the drop is much smaller, and this is where Att-ResU-Net helps most: on small
+tumours it improves WT Dice from 0.848 to 0.870 and ET Dice from 0.743 to 0.811 over U-Net, while
+both are equal on large tumours.
+\inputresult{table_size.tex}{tumour-size table}
+
+\section{Discussion and Limitations}
+\textbf{Why our Dice is lower than in~\cite{naqvi2025}.} The reported WT Dice of 0.9978 is far
+above typical BraTS results, where the strongest 3D models reach around 0.9~\cite{bakas2018}.
+Table~\ref{tab:protocol} scores the same Att-ResU-Net predictions under four protocols. Pooling all
+test voxels raises WT Dice from 0.887 to 0.905, because large tumours dominate the pool; averaging
+2D Dice over tumour-containing slices lowers it to \R{resProtoSliceAttresunet}, because the thin
+first and last slices of a tumour are hard. Voxel accuracy, in contrast, is
+\R{resProtoAccAttresunet} for Att-ResU-Net and \R{resProtoAccUnet} for U-Net: close to 1 for any
+reasonable model, since more than 98\% of the voxels are background. The value reported
+in~\cite{naqvi2025} (0.9978) is of the same magnitude as this voxel accuracy and well above
+typical Dice scores of 3D models on BraTS. We could not verify the evaluation protocol of the
+reference article, so we do not claim which measure it used; we only conclude that its figures
+cannot be compared directly with per-patient 3D Dice, which is the convention our numbers follow.
+\inputresult{table_protocol.tex}{protocol analysis table}
+
+\textbf{Failure cases.} Two patterns explain most network errors. First, low-contrast edema
+(patient 297, Fig.~\ref{fig:qual}) is under-segmented by both networks. Second, four test patients
+have no enhancing tumour at all (low-grade gliomas). U-Net predicts a few ET voxels in one of them,
+which by the BraTS convention gives ET Dice 0 and HD95 373\,mm for that patient and alone raises
+U-Net's mean ET HD95 by about 6.7\,mm; the variant without SE fails in two of them. Att-ResU-Net
+and the other two variants correctly predict no ET for all four, which explains most of their
+better ET HD95. Mean HD95 is therefore very sensitive to a handful of patients, and medians or
+small-component removal would be a fairer complement in future work.
+
+\textbf{Classical methods.} The classical pipelines depend on FLAIR hyperintensity, so bright
+non-tumour tissue and the boundary between edema and healthy tissue cause errors, and the TC/ET
+rule relies on a visible enhancing rim. They need no training and no GPU, which is their main
+practical advantage.
+
+\textbf{Limitations.} (i)~The model is 2D and ignores context between slices; 3D networks usually
+segment TC and ET better. (ii)~Some architectural details of~\cite{naqvi2025} are not available to
+us and were chosen by us, so this is a re-implementation from the description, not a copy of the
+authors' model. (iii)~One random split and one training run per model are used, so differences
+smaller than the seed-to-seed spread should not be over-interpreted. (iv)~Run times compare CPU
+code with GPU code and are indicative only. (v)~No post-processing was applied to the networks,
+while the classical pipelines include morphology.
+
+\section{Conclusion}
+We re-implemented the attention-based residual U-Net of~\cite{naqvi2025} and compared it under one
+per-patient 3D protocol with a plain U-Net, three ablations and three classical pipelines on
+BraTS~2020. Learned models clearly outperform the classical pipelines (WT Dice 0.887 vs.\ 0.572 for the best
+classical method), whose fixed intensity rules fail on small or low-contrast tumours and on bright
+normal tissue. The attention-based residual U-Net improves on the plain U-Net in every region and
+most on small tumours and on patients without enhancing tumour, but on 56 test patients the
+improvement in mean Dice is not statistically significant, and none of its three components alone
+makes a significant difference. We also measured how much the evaluation protocol alone changes the reported Dice. Future work: a 3D version of the network, cross-validation over several splits,
+post-processing of small false-positive ET components, and combining classical post-processing
+with learned predictions.
+
+\section*{Statement of AI Usage}
+Google Gemini was used to produce a first draft of the project proposal. Anthropic Claude was used
+to revise the proposal, to draft the source code in this repository (data pipeline, classical
+methods, networks, evaluation and figure scripts) and to draft the text of this report. Claude also
+guided the setup and monitoring of the experiment run. All experiments were run on the author's own
+laptop with the code in the repository, and all numbers in the tables and figures are produced
+automatically by that code from these runs; none were typed by hand or invented by an AI tool. The
+author reviewed the results and the final text and takes responsibility for the submitted work.
+
+\begin{thebibliography}{99}
+\footnotesize
+\bibitem{naqvi2025} N. Z. Naqvi and K. R. Seeja, ``An attention-based residual U-Net for tumour segmentation using multi-modal MRI brain images,'' \emph{IEEE Access}, vol.~13, pp.~10240--10251, 2025, doi: 10.1109/ACCESS.2025.3528654.
+\bibitem{menze2015} B. H. Menze \emph{et al.}, ``The multimodal brain tumor image segmentation benchmark (BRATS),'' \emph{IEEE Trans. Med. Imag.}, vol.~34, no.~10, pp.~1993--2024, 2015.
+\bibitem{bakas2017} S. Bakas \emph{et al.}, ``Advancing The Cancer Genome Atlas glioma MRI collections with expert segmentation labels and radiomic features,'' \emph{Sci. Data}, vol.~4, Art. no.~170117, 2017.
+\bibitem{bakas2018} S. Bakas \emph{et al.}, ``Identifying the best machine learning algorithms for brain tumor segmentation, progression assessment, and overall survival prediction in the BRATS challenge,'' arXiv:1811.02629, 2018.
+\bibitem{ronneberger2015} O. Ronneberger, P. Fischer, and T. Brox, ``U-Net: Convolutional networks for biomedical image segmentation,'' in \emph{Proc. MICCAI}, 2015, pp.~234--241.
+\bibitem{he2016} K. He, X. Zhang, S. Ren, and J. Sun, ``Identity mappings in deep residual networks,'' in \emph{Proc. ECCV}, 2016, pp.~630--645.
+\bibitem{hu2018} J. Hu, L. Shen, and G. Sun, ``Squeeze-and-excitation networks,'' in \emph{Proc. IEEE CVPR}, 2018, pp.~7132--7141.
+\bibitem{park2018} J. Park, S. Woo, J.-Y. Lee, and I. S. Kweon, ``BAM: Bottleneck attention module,'' in \emph{Proc. BMVC}, 2018.
+\bibitem{chen2018} L.-C. Chen, G. Papandreou, I. Kokkinos, K. Murphy, and A. L. Yuille, ``DeepLab: Semantic image segmentation with deep convolutional nets, atrous convolution, and fully connected CRFs,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol.~40, no.~4, pp.~834--848, 2018.
+\bibitem{isensee2021} F. Isensee, P. F. Jaeger, S. A. A. Kohl, J. Petersen, and K. H. Maier-Hein, ``nnU-Net: A self-configuring method for deep learning-based biomedical image segmentation,'' \emph{Nat. Methods}, vol.~18, no.~2, pp.~203--211, 2021.
+\bibitem{otsu1979} N. Otsu, ``A threshold selection method from gray-level histograms,'' \emph{IEEE Trans. Syst., Man, Cybern.}, vol.~9, no.~1, pp.~62--66, 1979.
+\bibitem{liao2001} P.-S. Liao, T.-S. Chen, and P.-C. Chung, ``A fast algorithm for multilevel thresholding,'' \emph{J. Inf. Sci. Eng.}, vol.~17, no.~5, pp.~713--727, 2001.
+\bibitem{lloyd1982} S. P. Lloyd, ``Least squares quantization in PCM,'' \emph{IEEE Trans. Inf. Theory}, vol.~28, no.~2, pp.~129--137, 1982.
+\bibitem{chan2001} T. F. Chan and L. A. Vese, ``Active contours without edges,'' \emph{IEEE Trans. Image Process.}, vol.~10, no.~2, pp.~266--277, Feb. 2001, doi: 10.1109/83.902291.
+\bibitem{marquez2014} P. M\'arquez-Neila, L. Baumela, and L. Alvarez, ``A morphological approach to curvature-based evolution of curves and surfaces,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol.~36, no.~1, pp.~2--17, 2014.
+\bibitem{dice1945} L. R. Dice, ``Measures of the amount of ecologic association between species,'' \emph{Ecology}, vol.~26, no.~3, pp.~297--302, 1945.
+\bibitem{wilcoxon1945} F. Wilcoxon, ``Individual comparisons by ranking methods,'' \emph{Biometrics Bull.}, vol.~1, no.~6, pp.~80--83, 1945.
+\bibitem{loshchilov2019} I. Loshchilov and F. Hutter, ``Decoupled weight decay regularization,'' in \emph{Proc. ICLR}, 2019.
+\end{thebibliography}

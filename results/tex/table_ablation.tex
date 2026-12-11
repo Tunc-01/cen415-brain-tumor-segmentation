@@ -1,0 +1,18 @@
+\begin{table}[t]
+\centering
+\caption{Ablation of the components of [1] (test Dice; parameters in millions). $\Delta$ = change in mean Dice against the full model.}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Variant & WT & TC & ET & $\Delta$ & Params \\
+\midrule
+Att-ResU-Net [1] & 0.887 & 0.812 & 0.766 & -- & 10.43 \\
+w/o IMCA & 0.883 & 0.798 & 0.767 & -0.006 & 8.13 \\
+w/o SE & 0.887 & 0.818 & 0.730 & -0.010 & 10.41 \\
+w/o residual & 0.895 & 0.820 & 0.768 & +0.006 & 10.08 \\
+U-Net & 0.877 & 0.804 & 0.741 & -0.015 & 7.76 \\
+\bottomrule
+\end{tabular}
+\end{table}

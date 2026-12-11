@@ -1,0 +1,19 @@
+\begin{table}[t]
+\centering
+\caption{Paired Wilcoxon signed-rank $p$-values, Att-ResU-Net vs.\ each method (per-patient Dice). $^{*}$ significant after Bonferroni correction for 21 tests ($\alpha=0.05$).}
+\label{tab:wilcoxon}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+vs.\ & WT & TC & ET \\
+\midrule
+Multi-Otsu + morph. & 3.9e-10$^{*}$ & 8.0e-11$^{*}$ & 4.6e-10$^{*}$ \\
+$k$-means + morph. & 2.1e-10$^{*}$ & 7.5e-11$^{*}$ & 2.9e-10$^{*}$ \\
+Chan--Vese (ACWE) & 1.3e-10$^{*}$ & 7.5e-11$^{*}$ & 2.6e-10$^{*}$ \\
+U-Net & 0.443 & 0.541 & 0.482 \\
+w/o IMCA & 0.096 & 0.112 & 0.407 \\
+w/o SE & 0.557 & 0.429 & 0.766 \\
+w/o residual & 0.264 & 0.324 & 0.165 \\
+\bottomrule
+\end{tabular}
+\end{table}

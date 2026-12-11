@@ -1,0 +1,19 @@
+\begin{table}[t]
+\centering
+\caption{Dice by whole-tumour size tertile (ground-truth volume in cm$^3$).}
+\label{tab:size}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{3}{c}{WT Dice} & \multicolumn{3}{c}{ET Dice} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & S & M & L & S & M & L \\
+\midrule
+Multi-Otsu + morph. & 0.381 & 0.496 & 0.836 & 0.343 & 0.321 & 0.529 \\
+U-Net & 0.848 & 0.866 & 0.915 & 0.743 & 0.772 & 0.709 \\
+Att-ResU-Net [1] & 0.870 & 0.876 & 0.915 & 0.811 & 0.773 & 0.715 \\
+\bottomrule
+\multicolumn{7}{@{}l}{\scriptsize S: < 55 (n=19), M: 55--111 (n=18), L: > 111 (n=19)}\\
+\end{tabular}
+\end{table}

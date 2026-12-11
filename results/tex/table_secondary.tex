@@ -1,0 +1,20 @@
+\begin{table}[t]
+\centering
+\caption{IoU per region and voxel-wise sensitivity / specificity for the whole tumour (test-set means).}
+\label{tab:secondary}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+& \multicolumn{3}{c}{IoU $\uparrow$} & \multicolumn{2}{c}{WT} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Method & WT & TC & ET & Sens. & Spec. \\
+\midrule
+Multi-Otsu + morph. & 0.474 & 0.242 & 0.299 & 0.770 & 0.9849 \\
+$k$-means + morph. & 0.404 & 0.205 & 0.241 & 0.578 & 0.9842 \\
+Chan--Vese (ACWE) & 0.426 & 0.238 & 0.288 & 0.845 & 0.9723 \\
+U-Net & 0.793 & 0.703 & 0.635 & 0.859 & 0.9992 \\
+Att-ResU-Net [1] & 0.805 & 0.715 & 0.658 & 0.869 & 0.9993 \\
+\bottomrule
+\end{tabular}
+\end{table}
